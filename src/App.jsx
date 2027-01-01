@@ -28,8 +28,80 @@ export default function App() {
   const [history, setHistory] = useState(() => {
     try { return JSON.parse(localStorage.getItem('visionai-video-history') || '[]'); } catch { return []; }
   });
+  const [freeBusy, setFreeBusy] = useState(false);
+  const [freeVideoUrl, setFreeVideoUrl] = useState('');
+  const [freeVideoError, setFreeVideoError] = useState('');
   const apiEnabled = import.meta.env.VITE_VIDEO_API_ENABLED !== 'false';
   const estimatedCost = resolution === '768P' ? '$0.40' : '$0.25';
+
+  async function generateFreeVideo() {
+    setFreeVideoError('');
+    setFreeVideoUrl('');
+    if (typeof MediaRecorder === 'undefined') {
+      setFreeVideoError('متصفحك لا يدعم تسجيل الفيديو المجاني. جرّب Chrome المحدّث.');
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 1280;
+    canvas.height = 720;
+    const ctx = canvas.getContext('2d');
+    if (!ctx || !canvas.captureStream) {
+      setFreeVideoError('تعذّر تشغيل مولّد الفيديو المجاني في هذا المتصفح.');
+      return;
+    }
+    setFreeBusy(true);
+    const stream = canvas.captureStream(24);
+    const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find(type => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) {
+      stream.getTracks().forEach(track => track.stop());
+      setFreeBusy(false);
+      setFreeVideoError('صيغة الفيديو غير مدعومة في متصفحك. جرّب Chrome على Android أو الكمبيوتر.');
+      return;
+    }
+    const recorder = new MediaRecorder(stream, { mimeType });
+    const chunks = [];
+    recorder.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
+    recorder.onerror = () => {
+      stream.getTracks().forEach(track => track.stop());
+      setFreeBusy(false);
+      setFreeVideoError('حدث خطأ أثناء تسجيل الفيديو. حاول مرة أخرى.');
+    };
+    recorder.onstop = () => {
+      const blob = new Blob(chunks, { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      setFreeVideoUrl(url);
+      stream.getTracks().forEach(track => track.stop());
+      setFreeBusy(false);
+    };
+    const headline = (prompt.trim() || 'قصتي تبدأ بفكرة').replace(/\\s+/g, ' ').slice(0, 72);
+    const started = performance.now();
+    const duration = 5000;
+    const draw = now => {
+      const t = Math.min(1, (now - started) / duration);
+      const w = canvas.width, h = canvas.height;
+      const bg = ctx.createLinearGradient(0, 0, w, h);
+      bg.addColorStop(0, '#10152c'); bg.addColorStop(.55, '#514078'); bg.addColorStop(1, '#d17d70');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+      const sunX = w * (.72 - t * .34), sunY = 235 + Math.sin(t * Math.PI) * 24;
+      const glow = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 210);
+      glow.addColorStop(0, 'rgba(255,220,170,.9)'); glow.addColorStop(1, 'rgba(255,190,160,0)');
+      ctx.fillStyle = glow; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#f8c99c'; ctx.beginPath(); ctx.arc(sunX, sunY, 72, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#27223e'; ctx.beginPath(); ctx.moveTo(0, 510); ctx.lineTo(240, 365); ctx.lineTo(460, 510); ctx.lineTo(760, 340); ctx.lineTo(1020, 505); ctx.lineTo(1280, 390); ctx.lineTo(1280, 720); ctx.lineTo(0, 720); ctx.fill();
+      ctx.fillStyle = '#151a2d'; ctx.fillRect(0, 570, w, 150);
+      ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,.72)'; ctx.font = '600 24px Arial'; ctx.fillText('VISIONAI STUDIO  •  FREE MOTION VIDEO', w / 2, 105);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 48px Arial';
+      const words = headline.length > 38 ? headline.slice(0, 38) + '…' : headline;
+      ctx.fillText(words, w / 2, 475);
+      ctx.fillStyle = '#e6dafa'; ctx.font = '24px Arial'; ctx.fillText('فكرة تتحرك — نسخة تجريبية مجانية', w / 2, 525);
+      ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fillRect(250, 625, 780, 5);
+      ctx.fillStyle = '#d8c5ff'; ctx.fillRect(250, 625, 780 * t, 5);
+      if (t < 1) requestAnimationFrame(draw);
+      else recorder.stop();
+    };
+    recorder.start();
+    requestAnimationFrame(draw);
+  }
 
   async function generateVideo(e) {
     e?.preventDefault();
@@ -112,6 +184,12 @@ export default function App() {
             <div><label htmlFor="style">الأسلوب</label><div className="select-box"><select id="style" value={style} onChange={e=>setStyle(e.target.value)}><option>سينمائي</option><option>واقعي</option><option>إعلاني</option><option>أنيميشن</option><option>وثائقي</option></select><ChevronDown size={15}/></div></div>
             <div><label htmlFor="format">المقاس</label><div className="select-box"><select id="format" value={format} onChange={e=>setFormat(e.target.value)}><option value="16:9">أفقي 16:9</option><option value="9:16">عمودي 9:16</option><option value="1:1">مربع 1:1</option></select><ChevronDown size={15}/></div></div>
             <div><label htmlFor="resolution">الجودة والتكلفة</label><div className="select-box"><select id="resolution" value={resolution} onChange={e=>setResolution(e.target.value)}><option value="480P">480p — $0.25 تقريباً</option><option value="768P">768p — $0.40 تقريباً</option></select><ChevronDown size={15}/></div></div>
+          </div>
+          <div className="free-studio-box">
+            <div><b>جرّب إنشاء فيديو مجاني الآن</b><p>ينشئ متصفحك مقطعاً متحركاً مدته 5 ثوانٍ من وصفك، دون API أو بطاقة أو رسوم. هذه رسوم متحركة نصية وليست مشاهد مولّدة بالذكاء الاصطناعي.</p></div>
+            <button type="button" className="free-create-button" onClick={generateFreeVideo} disabled={freeBusy}>{freeBusy ? 'جارٍ تجهيز الفيديو...' : 'إنشاء فيديو مجاني'} <Play size={15}/></button>
+            {freeVideoError && <p className="free-error" role="alert">{freeVideoError}</p>}
+            {freeVideoUrl && <div className="free-video-result"><video controls playsInline src={freeVideoUrl}/><a className="download-link" href={freeVideoUrl} download="visionai-free-video.webm"><Download size={15}/> تنزيل الفيديو المجاني</a></div>}
           </div>
           <div className="cost-line"><span><Clock3 size={14}/> مدة الفيديو: 5 ثوانٍ مع صوت مولّد</span><b>التكلفة التقديرية: {estimatedCost}</b></div>
           <div className="access-row"><label htmlFor="access"><LockKeyhole size={14}/> رمز النسخة التجريبية</label><input id="access" type="password" autoComplete="off" value={accessCode} onChange={e=>setAccessCode(e.target.value)} placeholder="أدخل رمز الوصول الذي تضبطه في إعدادات الاستضافة"/></div>
