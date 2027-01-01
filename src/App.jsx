@@ -36,9 +36,12 @@ export default function App() {
 
   async function generateFreeVideo() {
     setFreeVideoError('');
-    setFreeVideoUrl('');
+    // The free demo is intentionally one fixed clip. Once created, reuse the same
+    // video URL on every click; the prompt and all form settings are ignored.
+    if (freeVideoUrl) return;
+    if (freeBusy) return;
     if (typeof MediaRecorder === 'undefined') {
-      setFreeVideoError('متصفحك لا يدعم تسجيل الفيديو المجاني. جرّب Chrome المحدّث.');
+      setFreeVideoError('متصفحك لا يدعم إنشاء هذا الفيديو. افتح الموقع باستخدام Google Chrome المحدّث.');
       return;
     }
     const canvas = document.createElement('canvas');
@@ -46,37 +49,46 @@ export default function App() {
     canvas.height = 720;
     const ctx = canvas.getContext('2d');
     if (!ctx || !canvas.captureStream) {
-      setFreeVideoError('تعذّر تشغيل مولّد الفيديو المجاني في هذا المتصفح.');
+      setFreeVideoError('تعذّر تشغيل الفيديو في هذا المتصفح. جرّب Google Chrome.');
+      return;
+    }
+    const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find(type => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) {
+      setFreeVideoError('متصفحك لا يدعم صيغة الفيديو المطلوبة. جرّب Google Chrome المحدّث.');
       return;
     }
     setFreeBusy(true);
     const stream = canvas.captureStream(24);
-    const mimeType = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'].find(type => MediaRecorder.isTypeSupported(type));
-    if (!mimeType) {
-      stream.getTracks().forEach(track => track.stop());
-      setFreeBusy(false);
-      setFreeVideoError('صيغة الفيديو غير مدعومة في متصفحك. جرّب Chrome على Android أو الكمبيوتر.');
-      return;
-    }
     const recorder = new MediaRecorder(stream, { mimeType });
     const chunks = [];
+    let finished = false;
+    const stopWithError = message => {
+      if (finished) return;
+      finished = true;
+      try { if (recorder.state !== 'inactive') recorder.stop(); } catch {}
+      stream.getTracks().forEach(track => track.stop());
+      setFreeBusy(false);
+      setFreeVideoError(message);
+    };
     recorder.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
-    recorder.onerror = () => {
-      stream.getTracks().forEach(track => track.stop());
-      setFreeBusy(false);
-      setFreeVideoError('حدث خطأ أثناء تسجيل الفيديو. حاول مرة أخرى.');
-    };
+    recorder.onerror = () => stopWithError('حدث خطأ أثناء تسجيل الفيديو. حاول فتح الموقع في Chrome ثم أعد المحاولة.');
     recorder.onstop = () => {
+      if (finished) return;
+      finished = true;
       const blob = new Blob(chunks, { type: mimeType });
-      const url = URL.createObjectURL(blob);
-      setFreeVideoUrl(url);
+      if (!blob.size) {
+        setFreeBusy(false);
+        setFreeVideoError('لم يتمكن المتصفح من حفظ الفيديو. جرّب Chrome.');
+      } else {
+        setFreeVideoUrl(URL.createObjectURL(blob));
+        setFreeBusy(false);
+      }
       stream.getTracks().forEach(track => track.stop());
-      setFreeBusy(false);
     };
-    const headline = (prompt.trim() || 'قصتي تبدأ بفكرة').replace(/\\s+/g, ' ').slice(0, 72);
     const started = performance.now();
     const duration = 5000;
     const draw = now => {
+      if (finished) return;
       const t = Math.min(1, (now - started) / duration);
       const w = canvas.width, h = canvas.height;
       const bg = ctx.createLinearGradient(0, 0, w, h);
@@ -89,18 +101,20 @@ export default function App() {
       ctx.fillStyle = '#f8c99c'; ctx.beginPath(); ctx.arc(sunX, sunY, 72, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#27223e'; ctx.beginPath(); ctx.moveTo(0, 510); ctx.lineTo(240, 365); ctx.lineTo(460, 510); ctx.lineTo(760, 340); ctx.lineTo(1020, 505); ctx.lineTo(1280, 390); ctx.lineTo(1280, 720); ctx.lineTo(0, 720); ctx.fill();
       ctx.fillStyle = '#151a2d'; ctx.fillRect(0, 570, w, 150);
-      ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,.72)'; ctx.font = '600 24px Arial'; ctx.fillText('VISIONAI STUDIO  •  FREE MOTION VIDEO', w / 2, 105);
-      ctx.fillStyle = '#fff'; ctx.font = 'bold 48px Arial';
-      const words = headline.length > 38 ? headline.slice(0, 38) + '…' : headline;
-      ctx.fillText(words, w / 2, 475);
-      ctx.fillStyle = '#e6dafa'; ctx.font = '24px Arial'; ctx.fillText('فكرة تتحرك — نسخة تجريبية مجانية', w / 2, 525);
+      ctx.textAlign = 'center'; ctx.fillStyle = 'rgba(255,255,255,.72)'; ctx.font = '600 24px Arial'; ctx.fillText('VISIONAI STUDIO', w / 2, 105);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 54px Arial'; ctx.fillText('ONE FIXED VIDEO', w / 2, 475);
+      ctx.fillStyle = '#e6dafa'; ctx.font = '28px Arial'; ctx.fillText('الفكرة تتحول إلى مشهد', w / 2, 525);
       ctx.fillStyle = 'rgba(255,255,255,.22)'; ctx.fillRect(250, 625, 780, 5);
       ctx.fillStyle = '#d8c5ff'; ctx.fillRect(250, 625, 780 * t, 5);
       if (t < 1) requestAnimationFrame(draw);
       else recorder.stop();
     };
-    recorder.start();
-    requestAnimationFrame(draw);
+    try {
+      recorder.start();
+      requestAnimationFrame(draw);
+    } catch {
+      stopWithError('تعذّر بدء تسجيل الفيديو. جرّب Chrome المحدّث.');
+    }
   }
 
   async function generateVideo(e) {
@@ -186,8 +200,8 @@ export default function App() {
             <div><label htmlFor="resolution">الجودة والتكلفة</label><div className="select-box"><select id="resolution" value={resolution} onChange={e=>setResolution(e.target.value)}><option value="480P">480p — $0.25 تقريباً</option><option value="768P">768p — $0.40 تقريباً</option></select><ChevronDown size={15}/></div></div>
           </div>
           <div className="free-studio-box">
-            <div><b>جرّب إنشاء فيديو مجاني الآن</b><p>ينشئ متصفحك مقطعاً متحركاً مدته 5 ثوانٍ من وصفك، دون API أو بطاقة أو رسوم. هذه رسوم متحركة نصية وليست مشاهد مولّدة بالذكاء الاصطناعي.</p></div>
-            <button type="button" className="free-create-button" onClick={generateFreeVideo} disabled={freeBusy}>{freeBusy ? 'جارٍ تجهيز الفيديو...' : 'إنشاء فيديو مجاني'} <Play size={15}/></button>
+            <div><b>جرّب إنشاء فيديو مجاني الآن</b><p>هذا فيديو تجريبي واحد ثابت مدته 5 ثوانٍ. سيبقى نفسه مهما غيّرت وصفك، ولن يتم إنشاء مقطع مختلف عند الضغط مرة أخرى.</p></div>
+            <button type="button" className="free-create-button" onClick={generateFreeVideo} disabled={freeBusy}>{freeBusy ? 'جارٍ تجهيز الفيديو...' : freeVideoUrl ? 'الفيديو الثابت جاهز' : 'إنشاء الفيديو الثابت'} <Play size={15}/></button>
             {freeVideoError && <p className="free-error" role="alert">{freeVideoError}</p>}
             {freeVideoUrl && <div className="free-video-result"><video controls playsInline src={freeVideoUrl}/><a className="download-link" href={freeVideoUrl} download="visionai-free-video.webm"><Download size={15}/> تنزيل الفيديو المجاني</a></div>}
           </div>
